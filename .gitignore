@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.DS_Store
+
+# runtime data (sqlite db + uploaded reels)
+data/*
+!data/uploads/
+data/uploads/*
+!data/uploads/.gitkeep
+
+# misc
+*.log
+.pytest_cache/

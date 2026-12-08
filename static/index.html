@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Reel Studio — Instagram Bulk Automation</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23c13584'/%3E%3Cpath d='M40 30l28 20-28 20z' fill='white'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">▶</span>
+      <span class="brand-text">Reel<b>Studio</b></span>
+    </div>
+    <nav id="nav">
+      <button class="nav-item active" data-tab="dashboard"><span>◉</span>Dashboard</button>
+      <button class="nav-item" data-tab="upload"><span>⬆</span>Bulk Upload</button>
+      <button class="nav-item" data-tab="queue"><span>☰</span>Queue<span class="pill" id="navQueueCount">0</span></button>
+      <button class="nav-item" data-tab="analytics"><span>◔</span>Analytics</button>
+      <button class="nav-item" data-tab="settings"><span>⚙</span>Settings</button>
+      <button class="nav-item" data-tab="guide"><span>★</span>Growth Guide</button>
+    </nav>
+    <div class="side-foot">
+      <div class="mode-badge" id="modeBadge">loading…</div>
+      <div class="side-links">
+        <a class="ghost-link" href="/api/export.csv">⤓ Export CSV</a>
+        <a class="ghost-link" href="/api/health" target="_blank">♥ Health</a>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="Menu">☰</button>
+      <div class="titles">
+        <h1 id="pageTitle">Dashboard</h1>
+        <p id="pageSub">Bulk reels → captions, hashtags, best time, auto-publish.</p>
+      </div>
+      <div class="chips" id="topStats"></div>
+    </header>
+    <section id="view" class="view"></section>
+  </main>
+</div>
+
+<div id="toasts" class="toasts"></div>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="modalTitle">Edit</h3>
+      <button class="icon-btn" onclick="UI.closeModal()">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
