@@ -78,7 +78,9 @@ me lag jaate hain.
    App review ke bina bhi **apne hi account** pe kaam karta hai (development mode).
 4. **Access token** banao (Graph API Explorer se). Long-lived token ~60 din chalta hai.
 5. **IG user id** lao: `GET /me/accounts` → page id → `GET /{page-id}?fields=instagram_business_account`.
-6. Settings me ID + token daalo → **Test connection** → mode **Live**.
+6. Settings me **token paste** karo → **🔍 Auto-detect account** dabao → app khud
+   IG business id, username, followers aur quota nikaal lega → mode **Live** →
+   **✅ Live publish checklist** chala kar saare blockers clear karo.
 
 ### ⚠️ Video public URL chahiye
 
@@ -180,3 +182,29 @@ POST /api/demo              demo data, DELETE /api/demo hatane ke liye
   `timezone` sahi rakho (default `Asia/Kolkata`).
 * Har account ka peak alag hota hai: 2 hafte test karo, phir Analytics ke
   “Best hours” se confirm karo — engine apne aap us data ko weight dena shuru kar deta hai.
+
+---
+
+## ❓ “Ye mere account pe publish kaise karega?”
+
+App aapke account me login **nahi** karta (password kabhi nahi maangta). Meta ka
+official content-publishing API use karta hai, jisme permission ka carrier
+**access token** hota hai:
+
+```
+aapka token + IG business id
+        │
+        ├─ POST /{ig-user-id}/media       media_type=REELS, video_url, caption
+        │        └─ Meta khud video download karta hai (isliye public URL)
+        ├─ GET  /{container-id}           jab tak status_code=FINISHED
+        ├─ POST /{ig-user-id}/media_publish  creation_id → reel live 🎉
+        └─ GET  /{media-id}/insights      reach · plays · saves · shares
+```
+
+* Token **60 din** chalta hai, kabhi bhi Meta dashboard se revoke kar sakte ho.
+* App `daily_cap` + Meta ka 24h/100-post quota dono respect karta hai.
+* Ek baar `dry_run` me poora flow test karo, phir `live`.
+
+**Auto-detect:** token se account khud mil jata hai — Instagram Login token (`IG…`)
+ke liye `graph.instagram.com/me`, Facebook Login token (`EAA…`) ke liye
+`/me/accounts` → page → `instagram_business_account`.

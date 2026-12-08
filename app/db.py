@@ -137,6 +137,8 @@ def execute(sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
 DEFAULT_SETTINGS: dict[str, Any] = {
     # identity / api
     "ig_user_id": "",
+    "ig_username": "",
+    "ig_account_type": "",
     "access_token": "",
     "api_version": "v23.0",
     "publish_mode": "dry_run",          # dry_run | live

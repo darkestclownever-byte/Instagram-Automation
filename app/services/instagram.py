@@ -228,3 +228,135 @@ def public_video_url(settings: dict[str, Any], reel: dict[str, Any]) -> str:
     if base and stored:
         return f"{base}/media/{stored}"
     return ""
+
+
+# ── one-shot setup helpers ───────────────────────────────────────────────
+async def _raw_get(host: str, version: str, path: str, params: dict[str, Any], token: str) -> dict[str, Any]:
+    q = dict(params)
+    q["access_token"] = token
+    try:
+        async with httpx.AsyncClient(timeout=45) as client:
+            res = await client.get(f"{host}/{version}/{path.lstrip('/')}", params=q)
+    except httpx.HTTPError as exc:
+        raise IGError(
+            f"Meta tak network nahi pahunch raha ({type(exc).__name__}). "
+            "Is machine/environment se graph.instagram.com khulta hona chahiye — "
+            "sandbox/preview me outbound block ho sakta hai, apne laptop ya deployed server pe try karo.",
+            transient=True,
+        ) from exc
+    try:
+        payload = res.json()
+    except ValueError:
+        raise IGError(f"Unexpected response: {res.text[:200]}", transient=True)
+    if res.status_code >= 400 or "error" in payload:
+        err = payload.get("error") or {}
+        raise IGError(
+            err.get("message") or f"HTTP {res.status_code}",
+            code=err.get("code"), subcode=err.get("error_subcode"),
+        )
+    return payload
+
+
+async def discover_account(token: str, api_version: str = "v23.0") -> dict[str, Any]:
+    """Token se IG business account khud dhoondh lo.
+
+    Handles both login flavours:
+      • Instagram Login (token "IG…") → graph.instagram.com/me
+      • Facebook Login  (token "EAA…") → /me/accounts → page → instagram_business_account
+    """
+    token = (token or "").strip()
+    version = (api_version or "v23.0").strip("/")
+    if not token:
+        raise IGError("Token khaali hai.")
+
+    out: dict[str, Any] = {
+        "host": "", "ig_user_id": "", "username": "", "account_type": "",
+        "followers": 0, "media_count": 0, "login_type": "", "candidates": [],
+    }
+    errors: list[str] = []
+
+    hosts = ["https://graph.instagram.com"] if token.startswith("IG") else [
+        "https://graph.facebook.com", "https://graph.instagram.com"
+    ]
+
+    for host in hosts:
+        # 1) direct IG user lookup
+        for fields in (
+            "user_id,username,account_type,followers_count,media_count",
+            "id,username,account_type",
+            "id,username",
+        ):
+            try:
+                me = await _raw_get(host, version, "me", {"fields": fields}, token)
+            except IGError as exc:
+                errors.append(f"{host}: {exc.message}")
+                break
+            uid = str(me.get("user_id") or me.get("id") or "")
+            if me.get("username") and uid:
+                out.update(
+                    host=host, ig_user_id=uid, username=me.get("username", ""),
+                    account_type=(me.get("account_type") or me.get("account_type") or ""),
+                    followers=int(me.get("followers_count") or 0),
+                    media_count=int(me.get("media_count") or 0),
+                    login_type="instagram_login" if "instagram.com" in host else "facebook_login",
+                )
+                out["candidates"].append({"id": uid, "username": out["username"], "source": host})
+                return out
+
+        # 2) Facebook page → linked IG business account
+        if "facebook.com" in host:
+            try:
+                pages = await _raw_get(
+                    host, version, "me/accounts",
+                    {"fields": "name,instagram_business_account{id,username}"}, token,
+                )
+            except IGError as exc:
+                errors.append(f"{host}/me/accounts: {exc.message}")
+                pages = {}
+            for page in pages.get("data") or []:
+                ig = page.get("instagram_business_account") or {}
+                if ig.get("id"):
+                    out["candidates"].append(
+                        {"id": str(ig["id"]), "username": ig.get("username", ""),
+                         "source": f"page:{page.get('name', '')}"}
+                    )
+            if out["candidates"]:
+                first = out["candidates"][0]
+                out.update(
+                    host=host, ig_user_id=first["id"], username=first["username"],
+                    login_type="facebook_login",
+                )
+                return out
+
+    raise IGError(
+        "Is token se koi Instagram professional account nahi mila. "
+        "Token permissions check karo (instagram_business_basic / content_publish). "
+        + ("Details: " + " | ".join(errors[-2:]) if errors else "")
+    )
+
+
+async def check_public_url(url: str) -> dict[str, Any]:
+    """Verify that a video URL looks publicly downloadable (Meta needs this)."""
+    url = (url or "").strip()
+    if not url:
+        return {"ok": False, "detail": "URL khaali hai."}
+    low = url.lower()
+    if any(h in low for h in ("localhost", "127.0.0.1", "0.0.0.0", "::1")):
+        return {"ok": False, "detail": "localhost URL Meta ke server tak nahi pahunchta — public host chahiye."}
+    if not low.startswith("https://"):
+        return {"ok": False, "detail": "Instagram sirf https:// URL accept karta hai."}
+    try:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+            res = await client.get(url, headers={"Range": "bytes=0-1023"})
+    except httpx.HTTPError as exc:
+        return {"ok": False, "detail": f"URL reachable nahi: {type(exc).__name__}. (Agar aap local machine se test kar rahe ho to kuch CDNs block karte hain — Meta fir bhi fetch kar sakta hai.)"}
+    ctype = res.headers.get("content-type", "")
+    length = res.headers.get("content-range") or res.headers.get("content-length", "")
+    ok = res.status_code in (200, 206) and ("video" in ctype or "octet-stream" in ctype)
+    return {
+        "ok": ok,
+        "status": res.status_code,
+        "content_type": ctype,
+        "size_hint": length,
+        "detail": "Public URL theek hai." if ok else f"Status {res.status_code}, content-type '{ctype}' — video file hona chahiye.",
+    }

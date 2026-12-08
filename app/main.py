@@ -587,6 +587,142 @@ async def test_connection():
         return JSONResponse(status_code=400, content={"ok": False, "error": exc.message, "code": exc.code})
 
 
+@app.post("/api/settings/connect")
+async def connect_account(body: dict[str, Any]):
+    """Token paste karo → account id, username, followers sab auto-detect."""
+    token = str((body or {}).get("access_token") or "").strip()
+    if not token:
+        raise HTTPException(400, "Access token paste karo.")
+    api_version = str((body or {}).get("api_version") or get_settings().get("api_version") or "v23.0")
+    try:
+        info = await instagram.discover_account(token, api_version)
+    except instagram.IGError as exc:
+        log("instagram", "Connect fail", exc.message, "error")
+        return JSONResponse(status_code=400, content={"ok": False, "error": exc.message})
+    except Exception as exc:  # noqa: BLE001 - never leak a 500 to the UI
+        msg = f"{type(exc).__name__}: {exc}"
+        log("instagram", "Connect fail", msg, "error")
+        return JSONResponse(status_code=400, content={"ok": False, "error": msg})
+
+    save_settings({
+        "access_token": token,
+        "ig_user_id": info["ig_user_id"],
+        "ig_username": info.get("username", ""),
+        "ig_account_type": info.get("account_type", ""),
+        "api_version": api_version,
+    })
+    if info.get("followers"):
+        save_settings({"followers": int(info["followers"])})
+
+    limit = None
+    try:
+        verified = await instagram.verify_connection(get_settings())
+        info.update({
+            "username": verified.get("username") or info.get("username"),
+            "followers": verified.get("followers_count") or info.get("followers"),
+            "media_count": verified.get("media_count") or info.get("media_count"),
+        })
+        limit = await instagram.publishing_limit(get_settings())
+    except instagram.IGError as exc:
+        info["warning"] = exc.message
+    log("instagram", f"Connected as @{info.get('username')} ({info['ig_user_id']})")
+    return {"ok": True, "account": info, "limit": limit, "settings": public_settings()}
+
+
+@app.get("/api/live-check")
+async def live_check():
+    """Live publish se pehle ka poora checklist + exact blockers."""
+    s = get_settings()
+    checks: list[dict[str, Any]] = []
+
+    def add(ok: bool, label: str, detail: str = "", fix: str = "", critical: bool = True):
+        checks.append({"ok": bool(ok), "label": label, "detail": detail, "fix": fix,
+                       "critical": bool(critical) and not ok})
+
+    token = bool(s.get("access_token"))
+    add(token, "Access token saved", "Token missing." if not token else "", "Settings me token paste karo ya 'Auto-detect account' dabao.")
+
+    ig_id = bool(str(s.get("ig_user_id") or "").strip())
+    add(ig_id, "Business account ID", f"@{s.get('ig_username')}" if s.get("ig_username") else "",
+        "Token se auto-detect karo.")
+
+    account_type = (s.get("ig_account_type") or "").upper()
+    if account_type:
+        add("CREATOR" not in account_type and "BUSINESS" in account_type,
+            "Account type Business",
+            f"Current: {account_type}",
+            "Instagram app → Settings → Account type → Business (Creator se API publish nahi hota).")
+
+    limit_info = None
+    if token and ig_id:
+        try:
+            account = await instagram.verify_connection(s)
+            add(True, "Token working", f"@{account.get('username')} · {account.get('followers_count')} followers")
+            limit_info = await instagram.publishing_limit(s)
+            add(limit_info["usage"] < limit_info["total"], "24h publish quota",
+                f"{limit_info['usage']}/{limit_info['total']} used",
+                "Quota full hai — kal try karo.")
+        except instagram.IGError as exc:
+            add(False, "Token working", exc.message, "Naya long-lived token banao.")
+
+    queued = query(
+        "SELECT * FROM reels WHERE status IN ('scheduled','ready','draft') ORDER BY scheduled_at ASC LIMIT 20"
+    )
+    base = (s.get("public_media_base_url") or "").strip()
+    no_url: list[str] = []
+    bad_specs: list[str] = []
+    no_caption: list[str] = []
+    for row in queued:
+        reel = dict(row)
+        url = instagram.public_video_url(s, reel)
+        if not url:
+            no_url.append(f"#{reel['id']}")
+        elif not url.startswith("https://"):
+            no_url.append(f"#{reel['id']} (https nahi)")
+        elif "localhost" in url or "127.0.0.1" in url:
+            no_url.append(f"#{reel['id']} (localhost)")
+        pf = preflight({
+            "duration_ms": reel.get("duration_ms") or 0, "width": reel.get("width") or 0,
+            "height": reel.get("height") or 0, "fps": reel.get("fps") or 0,
+            "codec": reel.get("codec") or "", "has_audio": bool(reel.get("has_audio")),
+            "size_bytes": reel.get("size_bytes") or 0,
+        })
+        if not reel.get("is_demo") and not pf["ok"]:
+            bad_specs.append(f"#{reel['id']}")
+        if not (reel.get("caption") or "").strip():
+            no_caption.append(f"#{reel['id']}")
+
+    add(not no_url, "Har reel ka public video URL",
+        "Missing: " + ", ".join(no_url[:5]) if no_url else "Sab reels ke paas URL hai.",
+        "Deploy public host pe + PUBLIC_MEDIA_BASE_URL set karo, ya har reel me hosted URL daalo.")
+    add(bool(base) or not no_url, "Media hosting configured",
+        f"Base URL: {base}" if base else "Koi public base URL set nahi hai.",
+        "PUBLIC_MEDIA_BASE_URL=https://aapka-domain.com — Meta khud /media/<file> download karega.", critical=False)
+    add(not bad_specs, "Video specs (9:16 · 5–90s · ≤100MB)",
+        "Fix: " + ", ".join(bad_specs[:5]) if bad_specs else "Sab theek.", "", critical=False)
+    add(not no_caption, "Captions ready",
+        "Missing: " + ", ".join(no_caption[:5]) if no_caption else "Sab ready.", "Generate all dabao.", critical=False)
+    add(s.get("publish_mode") == "live", "Mode = Live",
+        f"Current: {s.get('publish_mode')}", "Settings me publish mode Live karo.", critical=False)
+
+    blockers = [c for c in checks if c["critical"]]
+    return {
+        "ready": not blockers,
+        "checks": checks,
+        "blockers": len(blockers),
+        "queued": len(queued),
+        "account": {"username": s.get("ig_username"), "ig_user_id": s.get("ig_user_id"),
+                    "account_type": s.get("ig_account_type")},
+        "limit": limit_info,
+        "mode": s.get("publish_mode"),
+    }
+
+
+@app.post("/api/check-url")
+async def check_url(body: dict[str, Any]):
+    return await instagram.check_public_url(str((body or {}).get("url") or ""))
+
+
 @app.get("/api/analytics")
 async def analytics():
     s = get_settings()

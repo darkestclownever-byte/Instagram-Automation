@@ -108,7 +108,9 @@ function renderTop() {
   const mode = s.mode === 'live' ? 'LIVE' : 'DRY RUN';
   $('#modeBadge').className = 'mode-badge' + (s.mode === 'live' ? ' live' : '');
   $('#modeBadge').innerHTML = `<b>${mode}</b> mode<br><span style="font-size:10.5px">${s.mode === 'live' ? 'Instagram pe real publish hoga' : 'Simulated — token ke baad live'}</span>`;
+  const acc = state.data?.settings?.ig_username;
   $('#topStats').innerHTML = `
+    <div class="chip">${acc ? '✓ <b>@' + esc(acc) + '</b>' : '⚠ not connected'}</div>
     <div class="chip">Scheduled <b>${fmt(s.scheduled)}</b></div>
     <div class="chip">Avg score <b>${fmt(s.avg_score)}</b>/100</div>
     <div class="chip">Last 24h <b>${fmt(s.published_24h)}</b>/${fmt(s.daily_cap)}</div>
@@ -500,28 +502,39 @@ function viewSettings() {
   const nicheOpts = (state.data.niches || []).map((n) => `<option value="${n.value}" ${s.niche === n.value ? 'selected' : ''}>${esc(n.emoji + ' ' + n.label)}</option>`).join('');
   return `
   <div class="card">
-    <div class="card-head"><h3>Instagram connection</h3><span class="sub">Meta Graph API — Business account</span></div>
+    <div class="card-head"><h3>Instagram connection</h3><span class="sub">official Graph API — Business account</span></div>
+    ${s.ig_username ? `<div class="notice ok" style="margin-bottom:12px">✓ Connected: <b>@${esc(s.ig_username)}</b>
+        · id ${esc(s.ig_user_id)}${s.ig_account_type ? ' · ' + esc(s.ig_account_type) : ''}
+        · ${compact(s.followers)} followers</div>`
+      : `<div class="notice warn" style="margin-bottom:12px">Abhi connect nahi hai — token paste karke
+        “Auto-detect” dabao. Tab tak app <b>dry run</b> me simulate karega.</div>`}
     <div class="form-grid">
-      <label class="field"><span>Instagram Business account ID</span>
-        <input id="setIgId" value="${esc(s.ig_user_id)}" placeholder="17841400000000000" /></label>
-      <label class="field"><span>Access token ${s.access_token_set ? '<span class="notice ok" style="padding:1px 6px">saved</span>' : ''}</span>
-        <input id="setToken" value="${esc(s.access_token)}" placeholder="IGQVJ… / EAAJ…" /></label>
-      <label class="field"><span>API version</span><input id="setApiVer" value="${esc(s.api_version)}" /></label>
-      <label class="field"><span>Publish mode</span>
-        <select id="setMode">
-          <option value="dry_run" ${s.publish_mode === 'dry_run' ? 'selected' : ''}>Dry run (simulate, safe)</option>
-          <option value="live" ${s.publish_mode === 'live' ? 'selected' : ''}>Live (real Instagram publish)</option>
-        </select></label>
-      <label class="field"><span>Followers (reach estimate ke liye)</span>
-        <input id="setFollowers" type="number" min="0" value="${esc(s.followers)}" /></label>
-      <label class="field"><span>Public media base URL (optional)</span>
-        <input id="setPublicUrl" value="${esc(s.public_media_base_url)}" placeholder="https://cdn.mysite.com" /></label>
+      <label class="field" style="grid-column:1/-1"><span>Access token ${s.access_token_set ? '<span class="notice ok" style="padding:1px 6px">saved</span>' : ''}</span>
+        <input id="setToken" value="${esc(s.access_token)}" placeholder="IGQVJ… (Instagram login) ya EAAJ… (Facebook login)" /></label>
     </div>
-    <div class="row" style="margin-top:14px">
+    <div class="row" style="margin-top:12px">
+      <button class="btn primary" data-action="auto-connect">🔍 Auto-detect account</button>
       <button class="btn" data-action="test-conn">🔌 Test connection</button>
-      <span class="dim" style="font-size:11.5px">Live publish ke liye video public URL pe honi chahiye — Meta khud download karta hai.</span>
+      <button class="btn" data-action="live-check">✅ Live publish checklist</button>
     </div>
     <div id="connResult" style="margin-top:12px"></div>
+    <details style="margin-top:14px">
+      <summary class="dim" style="cursor:pointer;font-size:12px">Manual fields (advanced)</summary>
+      <div class="form-grid" style="margin-top:10px">
+        <label class="field"><span>Instagram Business account ID</span>
+          <input id="setIgId" value="${esc(s.ig_user_id)}" placeholder="17841400000000000" /></label>
+        <label class="field"><span>API version</span><input id="setApiVer" value="${esc(s.api_version)}" /></label>
+        <label class="field"><span>Followers (reach estimate)</span>
+          <input id="setFollowers" type="number" min="0" value="${esc(s.followers)}" /></label>
+        <label class="field"><span>Public media base URL</span>
+          <input id="setPublicUrl" value="${esc(s.public_media_base_url)}" placeholder="https://cdn.mysite.com" /></label>
+        <label class="field"><span>Publish mode</span>
+          <select id="setMode">
+            <option value="dry_run" ${s.publish_mode === 'dry_run' ? 'selected' : ''}>Dry run (simulate, safe)</option>
+            <option value="live" ${s.publish_mode === 'live' ? 'selected' : ''}>Live (real Instagram publish)</option>
+          </select></label>
+      </div>
+    </details>
   </div>
 
   <div class="card">
@@ -648,6 +661,21 @@ function viewGuide() {
   <div class="grid three">${play}</div>
 
   <div class="card">
+    <div class="card-head"><h3>Publish kaise hota hai?</h3><span class="sub">3 cheezein chahiye</span></div>
+    <ol class="steps">
+      <li><b>Access token + IG business account id.</b> App aapke account me login nahi karta — Meta ka official API use karta hai,
+        aur token hi wo permission hai jo aap dete ho (60 din tak valid, kabhi bhi revoke kar sakte ho).</li>
+      <li><b>Video ka public URL.</b> Posting time aate hi app Meta ko URL bhejta hai → Meta khud video download karke
+        <code>container</code> banata hai → status <code>FINISHED</code> hone pe <code>media_publish</code> se reel live ho jaati hai.</li>
+      <li><b>Insights.</b> Publish ke baad app <code>/insights</code> se reach, plays, saves, shares wapas laata hai aur Analytics me dikhata hai.</li>
+    </ol>
+    <div class="notice warn" style="margin-top:12px">Settings me token paste karke <b>“🔍 Auto-detect account”</b> dabao —
+      app khud IG business id, username, followers aur 24h quota nikaal lega. Manual id dhoondhne ki zaroorat nahi.</div>
+    <div class="notice err" style="margin-top:8px">Is preview sandbox se Meta ke server reachable nahi hain (outbound block).
+      Token test aur real publish apne laptop pe <code>./run.sh</code> se ya deployed server pe karo — code wahi rahega.</div>
+  </div>
+
+  <div class="card">
     <div class="card-head"><h3>Meta API setup (10 minute)</h3><span class="sub">live publish ke liye</span></div>
     <ol class="steps">
       <li><b>Instagram account ko Business/Creator se Business banao.</b> Settings → Account type → Switch to professional → Business. Creator account se API publish <b>nahi</b> hota.</li>
@@ -737,10 +765,55 @@ async function act(action, el) {
         `<button class="btn" onclick="UI.closeModal()">Band karo</button>`);
       return;
     }
+    if (action === 'test-url') {
+      const url = ($('#edVideoUrl').value || '').trim();
+      const out = $('#urlResult');
+      out.textContent = 'checking…';
+      const r = await api('/api/check-url', { method: 'POST', body: { url } });
+      out.textContent = (r.ok ? '✓ ' : '✕ ') + (r.detail || '') + (r.status ? ` (${r.status} ${r.content_type || ''})` : '');
+      out.style.color = r.ok ? 'var(--green)' : '#ff8b96';
+      return;
+    }
     if (action === 'save-settings') {
       await api('/api/settings', { method: 'PUT', body: collectSettings() });
       await refresh();
       toast('Settings save ho gayi', 'ok');
+      return;
+    }
+    if (action === 'auto-connect') {
+      const token = ($('#setToken').value || '').trim();
+      const box = $('#connResult');
+      if (!token || token.startsWith('…')) return toast('Naya access token paste karo', 'warn');
+      box.innerHTML = '<div class="loading"><div class="spinner"></div> Token check + account dhoondh rahe hain…</div>';
+      try {
+        const res = await api('/api/settings/connect', { method: 'POST', body: { access_token: token } });
+        const a = res.account;
+        box.innerHTML = `<div class="notice ok">✓ @${esc(a.username)} connect ho gaya (id ${esc(a.ig_user_id)}) · ${fmt(a.followers)} followers
+          ${res.limit ? ` · 24h quota ${res.limit.usage}/${res.limit.total}` : ''}</div>
+          ${a.account_type && /CREATOR/i.test(a.account_type) ? '<div class="notice err">Ye Creator account hai — API publish ke liye Business me switch karo.</div>' : ''}
+          ${a.warning ? `<div class="notice warn">${esc(a.warning)}</div>` : ''}`;
+        await refresh();
+        toast('Account connect ho gaya 🎉', 'ok');
+      } catch (e) {
+        box.innerHTML = `<div class="notice err">✕ ${esc(e.message)}</div>`;
+      }
+      return;
+    }
+    if (action === 'live-check') {
+      const box = $('#connResult');
+      box.innerHTML = '<div class="loading"><div class="spinner"></div> Checklist ban raha hai…</div>';
+      const r = await api('/api/live-check');
+      box.innerHTML = `
+        <div class="notice ${r.ready ? 'ok' : 'err'}">${r.ready
+          ? '✓ Live publish ke liye sab ready hai — mode Live karke publish karo.'
+          : `${r.blockers} blocker mila — neeche fix dekho.`}</div>
+        <div class="bars" style="margin-top:10px">
+          ${r.checks.map((c) => `<div class="notice ${c.ok ? 'ok' : (c.critical ? 'err' : 'warn')}" style="margin-bottom:6px">
+            ${c.ok ? '✓' : (c.critical ? '✕' : '!')} <b>${esc(c.label)}</b>
+            ${c.detail ? `<div class="dim" style="font-size:11.5px">${esc(c.detail)}</div>` : ''}
+            ${!c.ok && c.fix ? `<div style="font-size:11.5px;margin-top:3px">→ ${esc(c.fix)}</div>` : ''}
+          </div>`).join('')}
+        </div>`;
       return;
     }
     if (action === 'test-conn') {
@@ -796,6 +869,10 @@ async function openEdit(id) {
       <label class="field" style="grid-column:1/-1"><span>Caption</span><textarea id="edCaption" style="min-height:150px">${esc(r.caption)}</textarea></label>
       <label class="field" style="grid-column:1/-1"><span>Hashtags</span><input id="edTags" value="${esc((r.hashtags || []).map((t) => '#' + t).join(' '))}" /></label>
       <label class="field" style="grid-column:1/-1"><span>Collaborators (comma-separated usernames)</span><input id="edCollab" value="${esc(r.collaborators)}" /></label>
+      <label class="field" style="grid-column:1/-1"><span>Public video URL (live publish ke liye — S3/Cloudinary/CDN)</span>
+        <div class="row" style="flex-wrap:nowrap"><input id="edVideoUrl" value="${esc(r.video_url)}" placeholder="https://cdn.example.com/reel.mp4" style="flex:1" />
+        <button class="btn sm" data-action="test-url">Test</button></div>
+        <span class="dim" style="font-size:11px" id="urlResult">${r.media_url ? 'Local file: ' + esc(r.media_url) + ' (Meta ise reach nahi kar sakta)' : ''}</span></label>
     </div>
     <div class="sep"></div>
     <div><div class="muted" style="font-size:12px;margin-bottom:8px">Best slots (click to set)</div>
@@ -819,6 +896,7 @@ async function saveEdit() {
     brief: $('#edBrief').value,
     caption: $('#edCaption').value,
     collaborators: $('#edCollab').value,
+    video_url: $('#edVideoUrl').value.trim(),
   };
   await api(`/api/reels/${id}`, { method: 'PATCH', body: patch });
   if (state.pendingSlot) {
